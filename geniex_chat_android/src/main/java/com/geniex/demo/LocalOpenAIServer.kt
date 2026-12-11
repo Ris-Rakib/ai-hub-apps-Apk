@@ -1,6 +1,4 @@
-geniex_chat_android/src/main/java/com/geniex/demo/LocalOpenAIServer.kt
 package com.geniex.demo
-
 import com.geniex.sdk.LlmWrapper
 import com.geniex.sdk.bean.ChatMessage
 import com.geniex.sdk.bean.LlmStreamResult
