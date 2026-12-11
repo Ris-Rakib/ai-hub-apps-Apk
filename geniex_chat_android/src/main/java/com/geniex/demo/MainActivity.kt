@@ -82,6 +82,7 @@ import java.io.FileOutputStream
 import java.util.Locale
 
 class MainActivity : FragmentActivity() {
+    private var apiServer: LocalOpenAIServer? = null
     private val binding: ActivityMainBinding by inflate()
     private var downloadJob: Job? = null
     private var downloadingModelData: ModelData? = null
