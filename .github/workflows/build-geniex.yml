@@ -13,7 +13,7 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
       - name: Build Debug APK
-        working-directory: apps/android/GenieXChat
+        working-directory: geniex_chat_android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
@@ -21,5 +21,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: geniex-chat-debug
-          path: apps/android/GenieXChat/app/build/outputs/apk/debug/app-debug.apk
-          
+          path: geniex_chat_android/app/build/outputs/apk/debug/app-debug.apk
