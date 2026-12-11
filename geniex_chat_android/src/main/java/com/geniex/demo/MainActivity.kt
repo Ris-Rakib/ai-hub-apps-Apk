@@ -142,6 +142,12 @@ class MainActivity : FragmentActivity() {
         initData()
         initView()
         setListeners()
+        apiServer = LocalOpenAIServer(
+    port = 8080,
+    getLlm = { if (isLoadLlmModel) llmWrapper else null },
+    getModelName = { selectModelId.ifEmpty { "geniex-npu" } },
+).apply { start() }
+        
     }
 
     private fun resetLoadState() {
@@ -1278,4 +1284,8 @@ class MainActivity : FragmentActivity() {
             return ctx
         }
     }
+}
+override fun onDestroy() {
+    apiServer?.stop()
+    super.onDestroy()
 }
