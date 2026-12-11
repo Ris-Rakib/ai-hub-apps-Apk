@@ -56,10 +56,8 @@ class LocalOpenAIServer(
                 llm.applyChatTemplate(chatMsgs, null, false).getOrNull()?.formattedText
             } ?: chatMsgs.joinToString("\n") { "${it.role}: ${it.content}" }
 
-            val config = GenerationConfigSample().toGenerationConfig().copy(
-                maxNewTokens = req.optInt("max_tokens", 1024),
-                temperature = req.optDouble("temperature", 0.7).toFloat(),
-            )
+            val config = GenerationConfigSample().toGenerationConfig()
+        
 
             return if (stream) {
                 streamSseResponse(llm, prompt, config)
