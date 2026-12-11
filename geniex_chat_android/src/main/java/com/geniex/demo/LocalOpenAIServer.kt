@@ -70,7 +70,7 @@ class LocalOpenAIServer(
     private fun blockingJsonResponse(llm: LlmWrapper, prompt: String, config: com.geniex.sdk.bean.GenerationConfig): Response {
         val sb = StringBuilder()
         runBlocking {
-            llm.generateStreamFlow(prompt, config).collect { res ->
+            llm.generateStreamFlow(prompt = prompt, config = config).collect { res ->
                 if (res is LlmStreamResult.Token) sb.append(res.text)
             }
         }
@@ -100,7 +100,7 @@ class LocalOpenAIServer(
         Thread {
             try {
                 runBlocking {
-                    llm.generateStreamFlow(prompt, config).collect { res ->
+                    llm.generateStreamFlow(prompt = prompt, config = config).collect { res ->
                         if (res is LlmStreamResult.Token) {
                             val chunk = JSONObject().apply {
                                 put("id", id)
