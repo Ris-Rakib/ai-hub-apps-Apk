@@ -1277,15 +1277,16 @@ class MainActivity : FragmentActivity() {
          * answer and ask again. Rounded up to a power of two, which is what
          * llama.cpp KV-cache allocation prefers.
          */
-        private fun vlmContextSize(vision: GgufVisionConfig?): Int {
+                private fun vlmContextSize(vision: GgufVisionConfig?): Int {
             val needed = (vision?.tokenCount ?: 0) + VLM_CTX_HEADROOM
             var ctx = VLM_MIN_CTX
             while (ctx < needed) ctx *= 2
             return ctx
         }
     }
-}
-override fun onDestroy() {
-    apiServer?.stop()
-    super.onDestroy()
+
+    override fun onDestroy() {
+        apiServer?.stop()
+        super.onDestroy()
+    }
 }
