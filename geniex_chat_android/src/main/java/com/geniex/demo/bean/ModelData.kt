@@ -35,7 +35,7 @@ data class ModelData(
     val runtime: String? = null,
     /** Quantization hint passed to `geniex_model_pull`. */
     val quant: String? = null,
-    /**
+        /**
      * Hub name — matches [com.geniex.sdk.bean.HubSource] by enum name.
      * Default `AUTO` lets Rust pick based on `modelName`.
      */
@@ -48,7 +48,10 @@ data class ModelData(
      * pair with an explicit `chipset`.
      */
     val chipset: String? = null,
+    /** On-disk path for locally imported GGUF models (`HubSource.LOCALFS`). */
+    val localPath: String? = null,
 )
+
 
 /**
  * Compute units offered in the picker dialog for this model. QAIRT is
