@@ -4,6 +4,11 @@
 // ---------------------------------------------------------------------
 package com.geniex.demo
 
+import android.provider.OpenableColumns
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import java.io.InputStream
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -113,7 +118,16 @@ class MainActivity : FragmentActivity() {
 
     private val chatList = arrayListOf<ChatMessage>()
     private val vlmChatList = arrayListOf<VlmChatMessage>()
-    private lateinit var modelList: List<ModelData>
+        private val modelList = mutableListOf<ModelData>()
+    private var isImportingModel = false
+
+    private val ggufPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                importGgufFromUri(uri)
+            }
+        }
+
     private var selectModelId = ""
 
     private var isLoadLlmModel = false
@@ -237,11 +251,48 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun parseModelList() {
+    private fun refreshModelSpinner(selectId: String? = null) {
+        spModelList.adapter =
+            object : SimpleAdapter(
+                this,
+                modelList.map {
+                    val map = mutableMapOf<String, String>()
+                    map["displayName"] = it.displayName
+                    map
+                },
+                R.layout.item_model,
+                arrayOf("displayName"),
+                intArrayOf(R.id.tv_model_id),
+            ) {}
+
+        if (selectId != null) {
+            val idx = modelList.indexOfFirst { it.id == selectId }
+            if (idx >= 0) {
+                selectModelId = modelList[idx].id
+                spModelList.setSelection(idx)
+            }
+        } else if (modelList.isNotEmpty() && selectModelId.isEmpty()) {
+            selectModelId = modelList.first().id
+        }
+    }
+    
+        private fun parseModelList() {
+        modelList.clear()
         try {
             val baseJson = assets.open("model_list.json").bufferedReader().use { it.readText() }
             val json = Json { ignoreUnknownKeys = true }
-            modelList = json.decodeFromString<List<ModelData>>(baseJson)
+            modelList.addAll(json.decodeFromString<List<ModelData>>(baseJson))
+
+            val prefs = getSharedPreferences("geniex_local_models", Context.MODE_PRIVATE)
+            val savedJson = prefs.getString("imported_models_json", null)
+            if (!savedJson.isNullOrBlank()) {
+                val savedModels = json.decodeFromString<List<ModelData>>(savedJson)
+                savedModels.forEach { imported ->
+                    if (modelList.none { it.id == imported.id || it.modelName == imported.modelName }) {
+                        modelList.add(imported)
+                    }
+                }
+            }
         } catch (e: Exception) {
             Log.e(TAG, "parseModelList: $e")
         }
@@ -547,6 +598,184 @@ class MainActivity : FragmentActivity() {
                     if (wakeLock.isHeld) wakeLock.release()
                 }
             }
+
+                private fun importGgufFromUri(uri: Uri) {
+        isImportingModel = true
+        llDownloading.visibility = View.VISIBLE
+        binding.btnCancelDownload.visibility = View.GONE
+        binding.btnRetryDownload.visibility = View.GONE
+        tvDownloadProgress.text = "Importing 0%"
+
+        val wakeLock =
+            (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "geniex:model_import")
+        wakeLock.acquire()
+
+        modelScope.launch {
+            try {
+                val (rawName, fileSize) = queryFileMeta(uri)
+                val cleanName = (rawName ?: "imported_${System.currentTimeMillis()}.gguf")
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\')
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val finalFileName = if (cleanName.endsWith(".gguf", ignoreCase = true)) {
+                    cleanName
+                } else {
+                    "$cleanName.gguf"
+                }
+
+                if (!finalFileName.endsWith(".gguf", ignoreCase = true)) {
+                    throw IllegalArgumentException("Please select a .gguf model file")
+                }
+
+                val importDir = File(filesDir, "imported_models").apply { if (!exists()) mkdirs() }
+                val destFile = File(importDir, finalFileName)
+
+                withContext(Dispatchers.IO) {
+                    val input: InputStream = contentResolver.openInputStream(uri)
+                        ?: throw FileNotFoundException("Unable to open selected file")
+                    input.use { inStream ->
+                        FileOutputStream(destFile).use { outStream ->
+                            val buffer = ByteArray(1024 * 256) // 256 KB buffer for fast large-file copy
+                            var copied = 0L
+                            var lastPct = -1
+                            while (true) {
+                                val read = inStream.read(buffer)
+                                if (read <= 0) break
+                                outStream.write(buffer, 0, read)
+                                copied += read
+                                if (fileSize > 0L) {
+                                    val pct = ((copied * 100L) / fileSize).toInt().coerceIn(0, 100)
+                                    if (pct != lastPct) {
+                                        lastPct = pct
+                                        runOnUiThread { tvDownloadProgress.text = "Importing $pct%" }
+                                    }
+                                }
+                            }
+                            outStream.flush()
+                        }
+                    }
+                }
+
+                runOnUiThread { tvDownloadProgress.text = "Registering with GenieX..." }
+
+                val baseSlug = finalFileName.removeSuffix(".gguf")
+                val modelName = "local/$baseSlug"
+                val inferredQuant = when {
+                    baseSlug.contains("Q8_0", ignoreCase = true) -> "Q8_0"
+                    baseSlug.contains("Q4_0", ignoreCase = true) -> "Q4_0"
+                    else -> null
+                }
+
+                val pullInput =
+                    ModelPullInput(
+                        model_name = modelName,
+                        precision = inferredQuant,
+                        hub = HubSource.LOCALFS,
+                        local_path = destFile.absolutePath,
+                        display_name = baseSlug,
+                    )
+
+                var registered = false
+                var registerError: String? = null
+                ModelManagerWrapper.pullFlow(pullInput).collect { event ->
+                    when (event) {
+                        is ModelManagerWrapper.PullEvent.Progress -> {
+                            val total = event.files.sumOf { if (it.total_bytes > 0) it.total_bytes else 0L }
+                            val done = event.files.sumOf { it.downloaded_bytes }
+                            val pct = if (total > 0) ((done * 100) / total).toInt() else 100
+                            runOnUiThread { tvDownloadProgress.text = "Registering $pct%" }
+                        }
+
+                        is ModelManagerWrapper.PullEvent.Completed -> {
+                            registered = true
+                        }
+
+                        is ModelManagerWrapper.PullEvent.Error -> {
+                            registerError = "${event.message} (rc=${event.code})"
+                        }
+                    }
+                }
+
+                if (!registered) {
+                    throw IllegalStateException(registerError ?: "LOCALFS registration failed")
+                }
+
+                val newEntry =
+                    ModelData(
+                        id = "local_${baseSlug.lowercase(Locale.US)}",
+                        displayName = "[GGUF] $baseSlug",
+                        modelName = modelName,
+                        type = "chat",
+                        runtime = "llama_cpp",
+                        quant = inferredQuant,
+                        hub = HubSource.LOCALFS.name,
+                        localPath = destFile.absolutePath,
+                    )
+
+                saveImportedModel(newEntry)
+
+                runOnUiThread {
+                    val existingIdx = modelList.indexOfFirst { it.id == newEntry.id || it.modelName == newEntry.modelName }
+                    if (existingIdx >= 0) {
+                        modelList[existingIdx] = newEntry
+                    } else {
+                        modelList.add(newEntry)
+                    }
+                    refreshModelSpinner(selectId = newEntry.id)
+                    Toast.makeText(this@MainActivity, "Imported ${newEntry.displayName}", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "importGgufFromUri failed", e)
+                runOnUiThread {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Import failed: ${e.message ?: "unknown error"}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            } finally {
+                runOnUiThread {
+                    llDownloading.visibility = View.GONE
+                    binding.btnCancelDownload.visibility = View.VISIBLE
+                    binding.btnRetryDownload.visibility = View.VISIBLE
+                }
+                isImportingModel = false
+                if (wakeLock.isHeld) wakeLock.release()
+            }
+        }
+    }
+
+    private fun queryFileMeta(uri: Uri): Pair<String?, Long> {
+        var name: String? = null
+        var size = -1L
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        name = cursor.getString(nameIdx)
+                    }
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        size = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+        return name to size
+    }
+
+    private fun saveImportedModel(entry: ModelData) {
+        val prefs = getSharedPreferences("geniex_local_models", Context.MODE_PRIVATE)
+        val json = Json { ignoreUnknownKeys = true }
+        val existing = prefs.getString("imported_models_json", null)?.let {
+            runCatching { json.decodeFromString<List<ModelData>>(it) }.getOrDefault(emptyList())
+        }.orEmpty().toMutableList()
+        existing.removeAll { it.id == entry.id || it.modelName == entry.modelName }
+        existing.add(entry)
+        prefs.edit().putString("imported_models_json", json.encodeToString(existing)).apply()
+    }
+    
     }
 
     private fun setListeners() {
@@ -590,6 +819,17 @@ class MainActivity : FragmentActivity() {
             }
             val selectModelData = modelList.first { it.id == selectModelId }
             downloadModel(selectModelData)
+        }
+        findViewById<Button>(R.id.btn_import_gguf).setOnClickListener {
+            if (hasLoadedModel()) {
+                Toast.makeText(this@MainActivity, "unload the current model first", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (isImportingModel || downloadJob?.isActive == true) {
+                Toast.makeText(this@MainActivity, "a model operation is already in progress", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            ggufPickerLauncher.launch(arrayOf("*/*"))
         }
         /*
          * Step 4. load model
