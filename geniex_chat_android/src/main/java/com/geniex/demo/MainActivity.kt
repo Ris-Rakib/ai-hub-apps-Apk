@@ -598,7 +598,7 @@ class MainActivity : FragmentActivity() {
                     if (wakeLock.isHeld) wakeLock.release()
                 }
             }
-
+    }
                 private fun importGgufFromUri(uri: Uri) {
         isImportingModel = true
         llDownloading.visibility = View.VISIBLE
@@ -774,8 +774,6 @@ class MainActivity : FragmentActivity() {
         existing.removeAll { it.id == entry.id || it.modelName == entry.modelName }
         existing.add(entry)
         prefs.edit().putString("imported_models_json", json.encodeToString(existing)).apply()
-    }
-    
     }
 
     private fun setListeners() {
