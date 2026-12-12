@@ -177,21 +177,9 @@ class MainActivity : FragmentActivity() {
 
         llDownloading = findViewById(R.id.ll_downloading)
         tvDownloadProgress = findViewById(R.id.tv_download_progress)
-        pbDownloading = findViewById(R.id.pb_downloading)
+                pbDownloading = findViewById(R.id.pb_downloading)
         spModelList = findViewById(R.id.sp_model_list)
-        spModelList.adapter =
-            object : SimpleAdapter(
-                this,
-                modelList.map {
-                    val map = mutableMapOf<String, String>()
-                    map["displayName"] = it.displayName
-                    map
-                },
-                R.layout.item_model,
-                arrayOf("displayName"),
-                intArrayOf(R.id.tv_model_id),
-            ) {
-            }
+        refreshModelSpinner()
         spModelList.onItemSelectedListener =
             object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(
